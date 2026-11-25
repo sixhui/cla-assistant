@@ -7,9 +7,49 @@ const github = require('./github')
 const logger = require('../services/logger')
 const repoService = require('./repo')
 
+// whether some committer of the pull request has to sign again
+const needsReSign = (userMap) => !!(userMap && userMap.needs_resign && userMap.needs_resign.length)
+
+// The request to sign again, for committers who signed an earlier version
+// of the CLA. The first request would not explain why signing is needed
+// again after it had been done.
+const resignText = (badgeUrl, claUrl, resign, recheckUrl) => {
+    const signedOn = (entry) => entry.signedAt ? new Date(entry.signedAt).toISOString().slice(0, 10) : null
+    const names = resign.map((entry) => entry.name)
+    let text = `[![CLA assistant check](${badgeUrl})](${claUrl}) <br/>Thank you for your contribution! Our [Contributor License Agreement](${claUrl}) has been **updated** since `
+    if (names.length === 1) {
+        const date = signedOn(resign[0])
+        text += `${names[0]} signed it${date ? ' on ' + date : ''}. `
+    } else {
+        text += `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} signed it. `
+    }
+    text += `Please review the changes and sign the updated agreement again before we can accept this contribution: [sign the CLA](${claUrl}).<br/>`
+    if (names.length > 1) {
+        resign.forEach((entry) => {
+            const date = signedOn(entry)
+            if (date) {
+                text += `<br/>${entry.name} signed an earlier version on ${date}`
+            }
+        })
+        text += '<br/>'
+    }
+    text += `<sub>You have signed the updated CLA already but the status is still pending? Let us [recheck](${recheckUrl}) it.</sub>`
+    return text
+}
+
 const commentText = (signed, badgeUrl, claUrl, userMap, recheckUrl, migrationNotice) => {
     if (signed) {
         return `[![CLA assistant check](${badgeUrl})](${claUrl}) <br/>All committers have signed the CLA.`
+    }
+
+    const resign = (userMap && userMap.needs_resign) || []
+    if (resign.length && resign.length === (userMap.not_signed || []).length) {
+        // everybody who still has to sign has signed an earlier version
+        let text = resignText(badgeUrl, claUrl, resign, recheckUrl)
+        if (migrationNotice) {
+            text += '<br />:warning: Maintainers, please migrate this repository in the [CLA-Assistant dashboard](https://cla-assistant.io).'
+        }
+        return text
     }
 
     let committersCount = 1
@@ -25,7 +65,12 @@ const commentText = (signed, badgeUrl, claUrl, userMap, recheckUrl, migrationNot
             text += '<br/>:white_check_mark: ' + signee
         })
         userMap.not_signed.forEach(function (signee) {
-            text += '<br/>:x: ' + signee
+            // tell who has to sign again because the CLA was updated
+            if (resign.some((entry) => entry.name === signee)) {
+                text += `<br/>:recycle: ${signee} - the CLA was updated since you signed it, please sign it again`
+            } else {
+                text += '<br/>:x: ' + signee
+            }
         })
         text += '<br/>'
     }
@@ -48,7 +93,8 @@ const commentText = (signed, badgeUrl, claUrl, userMap, recheckUrl, migrationNot
 }
 class PullRequestService {
     async badgeComment(owner, repo, pullNumber, signed, userMap) {
-        let badgeUrl = url.pullRequestBadge(signed)
+        // committers who have to sign again get the badge telling so
+        let badgeUrl = url.pullRequestBadge(signed, needsReSign(userMap))
         let fun
         const arg = {
             owner: owner,
@@ -116,7 +162,7 @@ class PullRequestService {
     }
 
     async editComment(args) {
-        const badgeUrl = url.pullRequestBadge(args.signed)
+        const badgeUrl = url.pullRequestBadge(args.signed, needsReSign(args.userMap))
         const claUrl = url.claURL(args.owner, args.repo, args.number)
         const recheckUrl = url.recheckPrUrl(args.owner, args.repo, args.number)
         try {

@@ -107,6 +107,9 @@ class ClaService {
             signed: [],
             not_signed: [],
             unknown: [],
+            // the committers of not_signed who signed an earlier version of
+            // this CLA, filled in below
+            needs_resign: [],
             hasExternalCommiter
         }
         if (!users) {
@@ -131,10 +134,75 @@ class ClaService {
 
         await Promise.all(promises)
 
+        // Look for an earlier signature of every committer who is not signed
+        // only once all checks are done, so that these extra queries do not
+        // interleave with the signature checks.
+        const earlier = await Promise.all(userMap.not_signed.map((name) => {
+            const user = users.find((signee) => signee.name === name) || { name: name }
+            return this._getPreviousSignature(user.name, user.id, repoId, orgId, sharedGist, gist_url, gist_version)
+                .then((signature) => (signature && signature.gist_version ? signature : null))
+                .catch(() => {
+                    // only a courtesy for the comment, it must not fail the check
+                    logger.info(`could not look up an earlier signature of ${name} for repoId ${repoId}`)
+                    return null
+                })
+        }))
+        earlier.forEach((signature, index) => {
+            if (signature) {
+                userMap.needs_resign.push({
+                    name: userMap.not_signed[index],
+                    signedAt: signature.created_at,
+                    version: signature.gist_version
+                })
+            }
+        })
+
         return {
             signed: userMap.not_signed.length === 0,
             userMap: userMap
         }
+    }
+
+    // The latest signature of the user for this CLA that is still valid but
+    // belongs to an earlier version: the user has signed before and only has
+    // to sign again because the CLA was updated. Signatures that the user
+    // revoked, or that were terminated, do not count.
+    async _getPreviousSignature(user, userId, repoId, orgId, sharedGist, gist_url, gist_version) {
+        if ((!user && !userId) || !gist_url) {
+            return null
+        }
+        const now = new Date()
+        const query = {
+            gist_url: gist_url,
+            gist_version: { $ne: gist_version },
+            created_at: { $lte: now },
+            $and: [
+                { $or: [{ revoked_at: { $exists: false } }, { revoked_at: { $gt: now } }] },
+                { $or: [{ end_at: { $exists: false } }, { end_at: { $gt: now } }] }
+            ]
+        }
+        // the same scope as the signature check: the repository, the
+        // organisation, or every repository for a shared CLA
+        if (!sharedGist) {
+            if (orgId) {
+                query.ownerId = orgId
+            } else if (repoId) {
+                query.repoId = repoId
+            }
+        }
+        // very old signatures carry no user id and are found by the login only
+        query.$or = userId ? [{ userId: userId }, { userId: { $exists: false }, user: user }] : [{ user: user }]
+        return CLA.findOne(query, { pdf: 0 }, { sort: { created_at: -1 } })
+    }
+
+    // Whether committers have to sign again because the CLA was updated:
+    // "all" if every unsigned committer does, "some" if only part of them do
+    resignScope(userMap) {
+        const resign = (userMap && userMap.needs_resign) || []
+        if (!resign.length) {
+            return false
+        }
+        return resign.length === userMap.not_signed.length ? 'all' : 'some'
     }
 
     _generateSharedGistQuery(gist_url, gist_version, user, userId) {

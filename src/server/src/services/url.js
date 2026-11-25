@@ -65,8 +65,9 @@ module.exports = function () {
 
             return _url
         },
-        pullRequestBadge: (signed) => {
-            let signed_str = signed ? 'signed' : 'not_signed'
+        pullRequestBadge: (signed, needsReSign) => {
+            // re_sign: the CLA was updated and has to be signed again
+            let signed_str = signed ? 'signed' : needsReSign ? 're_sign' : 'not_signed'
             return url.resolve(baseUrl, `/pull/badge/${signed_str}`)
         },
         recheckPrUrl: (owner, repo, number) => {

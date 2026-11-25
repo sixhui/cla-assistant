@@ -89,23 +89,37 @@ const createStatus = async (args, context, description, state, target_url) => {
     }
 }
 
+// The status of the latest commit of the pull request. Committers who have
+// to sign again because the CLA was updated get their own description.
+const statusFor = (args) => {
+    let description = 'Contributor License Agreement is not signed yet.'
+    if (args.signed) {
+        description = 'Contributor License Agreement is signed.'
+    } else if (args.needsReSign === 'all') {
+        description = 'Contributor License Agreement was updated. Please sign it again.'
+    } else if (args.needsReSign === 'some') {
+        description = 'Contributor License Agreement was updated and is not signed by all committers yet.'
+    }
+    return {
+        context: 'license/cla',
+        description: description,
+        state: args.signed ? 'success' : 'pending',
+        target_url: url.claURL(args.owner, args.repo, args.number)
+    }
+}
+
 const findStatusToBeChanged = async (args) => {
     try {
         logger.debug(`StatusService-->findStatusToBeChanged for the repo ${args.owner}/${args.repo}/pull/${args.number}`)
         const response = await getStatuses(args)
-        // let statuses = ''
-        const description = args.signed ? 'Contributor License Agreement is signed.' : 'Contributor License Agreement is not signed yet.'
-        let status = {
-            context: 'license/cla',
-            description: description,
-            state: args.signed ? 'success' : 'pending',
-            target_url: url.claURL(args.owner, args.repo, args.number)
-        }
+        let status = statusFor(args)
 
         if (response && response.data) {
             response.data.some(function findClaStatusToChange(s) {
                 if (s.context.match(/license\/cla/g)) {
-                    status = s.state !== status.state ? status : undefined
+                    // "not signed" and "sign again" are both pending, so the
+                    // description decides as well as the state
+                    status = s.state !== status.state || (s.description && s.description !== status.description) ? status : undefined
 
                     return true
                 }

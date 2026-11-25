@@ -75,6 +75,9 @@ async function updateStatusAndComment(args, item) {
                 logger.warn(new Error(error).stack)
             }
             args.signed = checkResult.signed
+            // committers who signed an earlier version of the CLA get a
+            // status and a comment telling them to sign again
+            args.needsReSign = cla.resignScope(checkResult.userMap)
             if (!checkResult.userMap ||
                 (checkResult.userMap.signed && checkResult.userMap.signed.length > 0) ||
                 (checkResult.userMap.not_signed && checkResult.userMap.not_signed.length > 0) ||

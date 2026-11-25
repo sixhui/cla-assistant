@@ -14,8 +14,10 @@ const cla = require('./../api/cla')
 const router = express.Router()
 
 router.all('/pull/badge/:signed', (req, res) => {
-    const fileName = req.params.signed === 'signed' ? 'badge_signed.svg' : 'badge_not_signed.svg'
-    const status = req.params.signed === 'signed' ? 'signed' : 'pending'
+    // re_sign: the CLA was updated and has to be signed again
+    const kind = req.params.signed === 'signed' || req.params.signed === 're_sign' ? req.params.signed : 'not_signed'
+    const fileName = `badge_${kind}.svg`
+    const status = kind === 'not_signed' ? 'pending' : kind
     const tmp = fs.readFileSync(path.join(__dirname, '..', '..', 'assets', 'templates', fileName), 'utf-8')
     const hash = crypto.createHash('md5').update(status, 'utf8').digest('hex')
 

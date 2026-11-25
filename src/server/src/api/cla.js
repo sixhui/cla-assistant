@@ -630,6 +630,9 @@ async function validatePR(args, item) {
 
         args.signed = checkResult.signed
         const userMap = checkResult.userMap
+        // committers who signed an earlier version of the CLA get a status
+        // and a comment telling them to sign again
+        args.needsReSign = cla.resignScope(userMap)
 
         const updateMethod = (!userMap ||
             (userMap.signed && userMap.signed.length > 0) ||

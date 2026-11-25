@@ -427,7 +427,9 @@ describe('status', () => {
         })
 
         it('should not update status if it has not changed', async () => {
-            githubCallStatusGet.data = testStatusesSuccess
+            // a status that the assistant created carries its description
+            githubCallStatusGet.data = JSON.parse(JSON.stringify(testStatusesSuccess))
+            githubCallStatusGet.data[1].description = 'Contributor License Agreement is signed.'
             let args = {
                 owner: 'octocat',
                 repo: 'Hello-World',
@@ -443,6 +445,36 @@ describe('status', () => {
                 fun: 'listCommitStatusesForRef'
             }))
 
+
+        })
+
+        it('should update the status if only the description changed', async () => {
+            githubCallStatusGet.data = [{
+                'state': 'pending',
+                'description': 'Contributor License Agreement is not signed yet.',
+                'id': 2,
+                'context': 'license/cla'
+            }]
+            let args = {
+                owner: 'octocat',
+                repo: 'Hello-World',
+                number: 1,
+                signed: false,
+                needsReSign: 'all',
+                token: 'abc',
+                sha: 'sha1'
+            }
+            await status.update(args)
+            assert(github.call.calledTwice)
+            assert(github.call.calledWithMatch({
+                obj: 'repos',
+                fun: 'createCommitStatus',
+                arg: {
+                    state: 'pending',
+                    context: 'license/cla',
+                    description: 'Contributor License Agreement was updated. Please sign it again.'
+                }
+            }))
 
         })
 
