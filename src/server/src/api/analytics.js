@@ -10,6 +10,10 @@ const logger = require("../services/logger")
 
 const mongoose = require("mongoose")
 
+// Silently upgraded records are not signatures of their own: they only carry
+// an existing signer over to a new minor version of the CLA.
+const UPGRADED = /^upgrade/
+
 function requireAdmin(req) {
     const adminUsers = config.server.github.admin_users || []
     if (!req.user || (adminUsers.length > 0 && adminUsers.indexOf(req.user.login) < 0)) {
@@ -41,11 +45,12 @@ class AnalyticsApi {
         requireAdmin(req)
         const CLA = mongoose.model("CLA")
         const Repo = mongoose.model("Repo")
+        const signed = { origin: { $not: UPGRADED } }
         const [totalSignatures, uniqueSigners, repoCount, latest] = await Promise.all([
-            CLA.countDocuments({}),
-            CLA.distinct("userId"),
+            CLA.countDocuments(signed),
+            CLA.distinct("userId", signed),
             Repo.countDocuments({}),
-            CLA.findOne({}, { created_at: 1 }).sort({ created_at: -1 })
+            CLA.findOne(signed, { created_at: 1 }).sort({ created_at: -1 })
         ])
         return {
             totalSignatures,
@@ -69,7 +74,7 @@ class AnalyticsApi {
         const CLA = mongoose.model("CLA")
         const days = Math.min(Math.max(parseInt(req.args.days, 10) || 30, 7), 365)
         const from = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
-        const match = { created_at: { $gte: from } }
+        const match = { created_at: { $gte: from }, origin: { $not: UPGRADED } }
         if (req.args.repoId) {
             match.repoId = String(req.args.repoId)
         }
@@ -104,8 +109,11 @@ class AnalyticsApi {
         if (req.args.source === "imported") {
             // signatures created by importing existing users
             query.origin = /^upload/
+        } else if (req.args.source === "upgrade") {
+            // records created by the silent upgrade to a new CLA version
+            query.origin = UPGRADED
         } else if (req.args.source === "online") {
-            query.origin = { $not: /^upload/ }
+            query.origin = { $not: /^(upload|upgrade)/ }
         }
         if (req.args.user) {
             query.user = { $regex: escapeRegex(req.args.user), $options: "i" }
@@ -140,6 +148,30 @@ class AnalyticsApi {
             : []
         const pdfIds = new Set(withPdf.map((d) => String(d._id)))
 
+        // An upgraded record has no pdf of its own. Point to the newest
+        // signed document of the same user for the same CLA, in the order
+        // the records were created.
+        const signedDocument = {}
+        const upgraded = records.filter((r) => UPGRADED.test(r.origin || "") && r.userId != null)
+        if (upgraded.length) {
+            const older = await CLA.find({
+                userId: { $in: upgraded.map((r) => r.userId) },
+                gist_url: { $in: upgraded.map((r) => r.gist_url) },
+                pdf: { $exists: true, $ne: null }
+            }, { userId: 1, gist_url: 1, repoId: 1 }).sort({ _id: 1 }).lean()
+            upgraded.forEach((r) => {
+                const found = older.filter((s) => String(s.userId) === String(r.userId) &&
+                    s.gist_url === r.gist_url && String(s._id) !== String(r._id))
+                const newest = found[found.length - 1]
+                if (newest) {
+                    signedDocument[String(r._id)] = {
+                        signatureId: String(newest._id),
+                        repoId: newest.repoId == null ? null : String(newest.repoId)
+                    }
+                }
+            })
+        }
+
         return {
             total,
             page,
@@ -156,6 +188,7 @@ class AnalyticsApi {
                 revokedAt: r.revoked_at || null,
                 origin: r.origin || "",
                 hasPdf: pdfIds.has(String(r._id)),
+                signedDocument: signedDocument[String(r._id)] || null,
                 fields: parseCustomFields(r.custom_fields)
             }))
         }

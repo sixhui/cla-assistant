@@ -16,69 +16,23 @@ const mongoose = require("mongoose")
 const config = require("../config")
 const cla = require("../services/cla")
 const claApi = require("./cla")
-const github = require("../services/github")
 const logger = require("../services/logger")
+const {
+    requireAdmin, badRequest, rowError, summarize, mapLimit, getLinkedItem,
+    ownerOf, getGistInfo, lookupUser, parseCustomFields
+} = require("../services/signatureBulk")
 
 const PREVIEW_LIMIT = 1000
 const COMMIT_LIMIT = 200
 const LOOKUP_CONCURRENCY = 8
 const COMMIT_CONCURRENCY = 4
-const LOOKUP_TTL_MS = 60 * 60 * 1000
-const LOOKUP_CACHE_LIMIT = 20000
 const CUSTOM_FIELD_LIMIT = 30
 const CUSTOM_VALUE_LIMIT = 500
 // GitHub logins: alphanumeric characters or single hyphens, max 39 characters
 const LOGIN_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$/
 
-// lower-cased login -> { login, id, at }
-const lookupCache = new Map()
-
-function requireAdmin(req) {
-    const adminUsers = config.server.github.admin_users || []
-    if (!req.user || (adminUsers.length > 0 && adminUsers.indexOf(req.user.login) < 0)) {
-        const err = new Error("Forbidden")
-        err.status = 403
-        throw err
-    }
-}
-
-function badRequest(message) {
-    const err = new Error(message)
-    err.status = 400
-    return err
-}
-
-function rowError(code, message) {
-    const err = new Error(message)
-    err.rowCode = code
-    return err
-}
-
 function rowUser(raw) {
     return raw && typeof raw.user === "string" ? raw.user.trim() : ""
-}
-
-function summarize(results) {
-    const summary = { total: results.length }
-    results.forEach((result) => {
-        summary[result.status] = (summary[result.status] || 0) + 1
-    })
-    return summary
-}
-
-// run task for every item, at most limit at a time; results keep the order
-async function mapLimit(items, limit, task) {
-    const results = new Array(items.length)
-    let next = 0
-    const worker = async () => {
-        while (next < items.length) {
-            const index = next
-            next += 1
-            results[index] = await task(items[index], index)
-        }
-    }
-    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-    return results
 }
 
 function parseRow(raw, index) {
@@ -149,90 +103,11 @@ function getRows(req, limit) {
     return rows
 }
 
-async function getLinkedItem(req) {
-    const repoId = String(req.args.repoId || "").trim()
-    if (!repoId) {
-        throw badRequest("repoId is required")
-    }
-    // the page identifies repositories by the id stored locally, so the
-    // linked item can be read from the database without asking GitHub
-    const Repo = mongoose.model("Repo")
-    const item = await Repo.findOne({ repoId: repoId })
-    if (!item || !item.gist) {
-        throw badRequest("The repository is not linked with a CLA")
-    }
-    return item
-}
-
-function ownerOf(item) {
-    return item.owner || item.org
-}
-
 function gistUnavailable(error) {
     logger.warn("backfill: could not read the CLA gist: " + (error && (error.message || error)))
     const err = new Error("Could not read the CLA from GitHub, please try again later")
     err.status = 502
     return err
-}
-
-// current version and custom field definitions of the linked CLA
-async function getGistInfo(item) {
-    const gist = await cla.getGist({ gist: item.gist, token: item.token, owner: ownerOf(item) })
-    const version = gist && gist.history && gist.history[0] ? gist.history[0].version : null
-    const customFields = []
-    const metaFile = gist && gist.files ? gist.files.metadata : null
-    if (metaFile && metaFile.content) {
-        try {
-            const meta = JSON.parse(metaFile.content)
-            Object.keys(meta || {}).forEach((key) => {
-                const field = meta[key]
-                customFields.push({ key: key, title: field && field.title ? String(field.title) : key })
-            })
-        } catch (error) {
-            logger.warn("backfill: could not parse the custom field definitions of gist " + item.gist)
-        }
-    }
-    return { version: version, customFields: customFields }
-}
-
-function isNotFound(error) {
-    // github.call rethrows errors as plain Error objects, so the status is
-    // only available through the message
-    return /not found/i.test(String((error && error.message) || error || ""))
-}
-
-async function lookupUser(login, owner) {
-    const key = login.toLowerCase()
-    const cached = lookupCache.get(key)
-    if (cached && Date.now() - cached.at < LOOKUP_TTL_MS) {
-        return cached
-    }
-    let data
-    try {
-        const res = await github.callWithGitHubApp({
-            obj: "users",
-            fun: "getByUsername",
-            arg: { username: login },
-            // only used when no installation token is available for the owner
-            token: config.server.github.token,
-            owner: owner
-        })
-        data = res ? res.data : null
-    } catch (error) {
-        if (isNotFound(error)) {
-            throw rowError("unknown_user", "GitHub user not found")
-        }
-        throw error
-    }
-    if (!data || !data.id || !data.login) {
-        throw rowError("unknown_user", "GitHub user not found")
-    }
-    const entry = { login: data.login, id: data.id, at: Date.now() }
-    if (lookupCache.size >= LOOKUP_CACHE_LIMIT) {
-        lookupCache.clear()
-    }
-    lookupCache.set(key, entry)
-    return entry
 }
 
 // resolve the GitHub user for the per-row reports: either the user or a
@@ -296,11 +171,7 @@ class BackfillApi {
         const stored = await CLA.find({ repoId: String(item.repoId) }, { custom_fields: 1 }).lean()
         const knownKeys = new Set()
         stored.forEach((signature) => {
-            try {
-                Object.keys(JSON.parse(signature.custom_fields || "{}")).forEach((key) => knownKeys.add(key))
-            } catch (error) {
-                // ignore malformed custom fields
-            }
+            Object.keys(parseCustomFields(signature.custom_fields)).forEach((key) => knownKeys.add(key))
         })
 
         const result = {

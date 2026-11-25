@@ -127,6 +127,8 @@ module.exports = {
                 '/api/backfill/preview',
                 '/api/backfill/commit',
                 '/api/backfill/recheck',
+                '/api/upgrade/candidates',
+                '/api/upgrade/commit',
                 '/api/cla/getAll',
                 '/api/cla/getSignedCLA',
                 '/api/cla/getSignaturePdf',
