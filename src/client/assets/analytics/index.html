@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>签约数据分析 - CLA Assistant</title>
 <script src="echarts.min.js"></script>
+<script src="papaparse.min.js"></script>
 <style>
     :root { --brand:#0794c6; --bg:#f4f6f8; --card:#fff; --line:#e3e8ec; --text:#222; --muted:#777; }
     * { box-sizing:border-box; }
@@ -30,6 +31,8 @@
     .btn { border:none; border-radius:5px; padding:7px 18px; font-size:13px; cursor:pointer; }
     .btn.primary { background:var(--brand); color:#fff; }
     .btn.ghost { background:#fff; border:1px solid var(--line); color:var(--text); }
+    .btn:disabled { opacity:.45; cursor:default; }
+    .btn.small { padding:5px 14px; }
     table { width:100%; border-collapse:collapse; font-size:13px; }
     th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
     th { color:var(--muted); font-weight:500; background:#fafbfc; position:sticky; top:0; }
@@ -42,6 +45,51 @@
     #loginTip { display:none; background:#fff8e6; border:1px solid #f0d47a; border-radius:8px; padding:18px; margin:40px 0; text-align:center; }
     .revoked { color:#c0392b; }
     .loading { color:var(--muted); font-size:13px; }
+    .panel-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+    .panel-head h2 { margin:0; }
+    .tag { display:inline-block; border:1px solid var(--line); border-radius:10px; padding:0 8px; font-size:12px; color:var(--muted); }
+    .tag.imported { border-color:#d9b34a; background:#fdf6e3; color:#8a6d1a; }
+    /* import dialog */
+    .modal-mask { position:fixed; inset:0; background:rgba(20,30,40,.45); display:flex; align-items:center; justify-content:center; z-index:50; }
+    .modal-mask[hidden] { display:none; }
+    .modal-box { background:#fff; border-radius:10px; width:min(940px,94vw); max-height:92vh; display:flex; flex-direction:column; box-shadow:0 12px 40px rgba(0,0,0,.25); }
+    .modal-head { display:flex; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); }
+    .modal-head h2 { font-size:16px; margin:0; }
+    .modal-head button { margin-left:auto; border:none; background:none; font-size:20px; color:var(--muted); cursor:pointer; line-height:1; }
+    .modal-head button:disabled { opacity:.3; cursor:default; }
+    .steps { display:flex; gap:6px; padding:12px 20px 0; font-size:12px; color:var(--muted); }
+    .steps span { padding:3px 12px; border-radius:12px; background:#f1f3f5; }
+    .steps span.on { background:var(--brand); color:#fff; }
+    .modal-body { padding:16px 20px; overflow:auto; font-size:13px; }
+    .modal-foot { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-end; align-items:center; padding:12px 20px; border-top:1px solid var(--line); }
+    .field { margin-bottom:14px; }
+    .field > label { display:block; font-size:12px; color:var(--muted); margin-bottom:5px; }
+    .field select, .field textarea { border:1px solid var(--line); border-radius:5px; padding:6px 8px; font-size:13px; background:#fff; }
+    .field select { min-width:260px; }
+    .field textarea { width:100%; height:96px; font-family:Consolas,monospace; resize:vertical; }
+    .drop { border:1px dashed #b9c4cd; border-radius:6px; padding:12px; text-align:center; color:var(--muted); margin-bottom:8px; }
+    .drop.over { border-color:var(--brand); color:var(--brand); }
+    .drop a { color:var(--brand); }
+    .check { font-size:13px; }
+    .hint { font-size:12px; color:var(--muted); margin-top:6px; }
+    .note { background:#eef7fb; border:1px solid #bfe0ee; border-radius:6px; padding:10px 12px; margin:12px 0; }
+    .note.warn { background:#fff8e6; border-color:#f0d47a; }
+    .note.bad { background:#fdecea; border-color:#f3b7b1; }
+    .map-table select { border:1px solid var(--line); border-radius:4px; padding:3px 6px; font-size:13px; max-width:280px; }
+    .map-table td:nth-child(2) { max-width:320px; overflow:hidden; text-overflow:ellipsis; }
+    .map-table .tag { margin-left:6px; }
+    .sum { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; font-size:13px; }
+    .sum span { border:1px solid var(--line); border-radius:14px; padding:3px 12px; }
+    .st { display:inline-block; border-radius:4px; padding:1px 8px; font-size:12px; }
+    .st-ok, .st-created { background:#e3f5e9; color:#1e7a3a; }
+    .st-exists { background:#eef0f2; color:#555; }
+    .st-pending { background:#eef7fb; color:#1a6f93; }
+    .st-invalid, .st-dup_file, .st-unknown_user { background:#fff4dd; color:#8a5a00; }
+    .st-error, .st-skip { background:#fdecea; color:#b3261e; }
+    .progress { height:8px; background:#eef0f2; border-radius:4px; overflow:hidden; margin:4px 0 12px; }
+    .progress i { display:block; height:100%; width:0; background:var(--brand); transition:width .2s; }
+    .scroll { max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; }
+    .scroll table th { position:static; }
 </style>
 </head>
 <body>
@@ -71,10 +119,18 @@
     </div>
 
     <div class="panel">
-        <h2>签约记录</h2>
+        <div class="panel-head">
+            <h2>签约记录</h2>
+            <button class="btn primary small" id="importBtn">导入存量用户</button>
+        </div>
         <div class="filters">
             <div><label>仓库</label><select id="fRepo"><option value="">全部</option></select></div>
             <div><label>协议版本</label><select id="fVersion"><option value="">全部</option></select></div>
+            <div><label>来源</label><select id="fSource">
+                <option value="">全部</option>
+                <option value="online">在线签署</option>
+                <option value="imported">存量导入</option>
+            </select></div>
             <div><label>GitHub 用户</label><input id="fUser" placeholder="模糊搜索"></div>
             <div><label>开始日期</label><input type="date" id="fFrom"></div>
             <div><label>结束日期</label><input type="date" id="fTo"></div>
@@ -84,7 +140,7 @@
         <div class="tbl-wrap">
             <table id="tbl">
                 <thead><tr id="thead"></tr></thead>
-                <tbody id="tbody"><tr><td colspan="9" class="loading">加载中…</td></tr></tbody>
+                <tbody id="tbody"><tr><td colspan="10" class="loading">加载中…</td></tr></tbody>
             </table>
         </div>
         <div class="pager">
@@ -98,9 +154,77 @@
     </div>
 </div>
 
+<div class="modal-mask" id="importDialog" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="importTitle">
+        <div class="modal-head">
+            <h2 id="importTitle">导入存量用户</h2>
+            <button id="importClose" title="关闭">&times;</button>
+        </div>
+        <div class="steps"><span id="stepTag1">1 选择数据</span><span id="stepTag2">2 字段映射与校验</span><span id="stepTag3">3 导入结果</span></div>
+        <div class="modal-body">
+            <div id="importStep1">
+                <div class="field">
+                    <label>导入到哪个仓库</label>
+                    <select id="importRepo"></select>
+                    <div class="hint" id="importRepoInfo"></div>
+                </div>
+                <div class="field">
+                    <label>数据：选择或拖入 CSV 文件，也可以直接在下方粘贴（支持从 Excel 复制）</label>
+                    <div class="drop" id="importDrop">把 CSV 文件拖到这里，或 <a href="#" id="importBrowse">选择文件</a></div>
+                    <input type="file" id="importFile" accept=".csv,.tsv,.txt" hidden>
+                    <textarea id="importPaste" placeholder="github_user,email&#10;octocat,octocat@github.com"></textarea>
+                </div>
+                <label class="check"><input type="checkbox" id="importHeader" checked> 首行是表头</label>
+                <div class="hint" id="importParseInfo"></div>
+                <div id="importStep1Msg"></div>
+            </div>
+            <div id="importStep2" hidden>
+                <div class="note">每列对应一个要导入的字段。“签署日期”和自定义字段可以不映射；没有日期的记录，签署时间记为导入时间。</div>
+                <div class="scroll">
+                    <table class="map-table">
+                        <thead><tr><th>列</th><th>表头 / 示例值</th><th>导入为</th></tr></thead>
+                        <tbody id="importMap"></tbody>
+                    </table>
+                </div>
+                <div class="sum" id="importSum"></div>
+                <div id="importStep2Msg"></div>
+                <div class="scroll">
+                    <table>
+                        <thead><tr><th>行</th><th>GitHub 用户名</th><th>签署日期</th><th>状态</th><th>说明</th></tr></thead>
+                        <tbody id="importPreview"></tbody>
+                    </table>
+                </div>
+                <div class="hint" id="importPreviewMore"></div>
+            </div>
+            <div id="importStep3" hidden>
+                <div class="progress"><i id="importBar"></i></div>
+                <div class="sum" id="importResultSum"></div>
+                <div id="importStep3Msg"></div>
+                <div class="scroll">
+                    <table>
+                        <thead><tr><th>行</th><th>GitHub 用户名</th><th>结果</th><th>说明</th></tr></thead>
+                        <tbody id="importResult"></tbody>
+                    </table>
+                </div>
+                <div class="hint" id="importResultMore"></div>
+            </div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn ghost" id="importPrev" hidden>上一步</button>
+            <button class="btn ghost" id="importCancel">取消</button>
+            <button class="btn ghost" id="importValidate" hidden>重新校验</button>
+            <button class="btn primary" id="importNext" disabled>下一步：字段映射与校验</button>
+            <button class="btn primary" id="importConfirm" hidden disabled>确认导入</button>
+            <button class="btn ghost" id="importDownloadFailed" hidden>下载未成功的行</button>
+            <button class="btn ghost" id="importRetry" hidden>重试未成功的行</button>
+            <button class="btn primary" id="importDone" hidden>完成</button>
+        </div>
+    </div>
+</div>
+
 <script>
 (function () {
-    var state = { page: 1, pageSize: 20, total: 0, trendDays: 30, unauthorized: false };
+    var state = { page: 1, pageSize: 20, total: 0, trendDays: 30, unauthorized: false, repos: [] };
     var chart = null;
 
     function fmtTime(iso) {
@@ -110,8 +234,10 @@
         return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
     }
 
+    // paths starting with "/" are used as they are, the others lead to the analytics API
     function api(path, body) {
-        return fetch("/api/analytics/" + path, {
+        var url = path.charAt(0) === "/" ? path : "/api/analytics/" + path;
+        return fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             credentials: "same-origin",
@@ -122,7 +248,15 @@
                 document.getElementById("loginTip").style.display = "block";
                 throw new Error("unauthorized");
             }
-            return r.json();
+            // error responses carry a plain message instead of JSON
+            return r.text().then(function (text) {
+                var data = null;
+                try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+                if (!r.ok) {
+                    throw new Error(typeof data === "string" && data ? data : "请求失败（HTTP " + r.status + "）");
+                }
+                return data;
+            });
         });
     }
 
@@ -137,8 +271,9 @@
 
     function loadRepos() {
         return api("repositories").then(function (d) {
+            state.repos = d.repos || [];
             var rs = document.getElementById("fRepo");
-            d.repos.forEach(function (r) {
+            state.repos.forEach(function (r) {
                 var o = document.createElement("option");
                 o.value = r.repoId;
                 o.textContent = r.owner + "/" + r.repo;
@@ -192,14 +327,19 @@
         });
     }
 
+    function isImported(origin) {
+        return /^upload/.test(String(origin || ""));
+    }
+
     function loadSigners() {
         var tbody = document.getElementById("tbody");
-        tbody.innerHTML = "<tr><td colspan=\u00229\u0022 class=\u0022loading\u0022>加载中…</td></tr>";
+        tbody.innerHTML = "<tr><td colspan=\u002210\u0022 class=\u0022loading\u0022>加载中…</td></tr>";
         return api("signers", {
             page: state.page,
             pageSize: state.pageSize,
             repoId: document.getElementById("fRepo").value || undefined,
             version: document.getElementById("fVersion").value || undefined,
+            source: document.getElementById("fSource").value || undefined,
             user: document.getElementById("fUser").value.trim() || undefined,
             from: document.getElementById("fFrom").value || undefined,
             to: document.getElementById("fTo").value || undefined
@@ -212,16 +352,20 @@
             document.getElementById("nextPage").disabled = state.page >= pages;
 
             var cols = tableColumns(d.records);
-            var head = "<th>签署时间</th><th>GitHub 账号</th><th>仓库</th><th>版本</th>"
+            var head = "<th>签署时间</th><th>GitHub 账号</th><th>仓库</th><th>版本</th><th>来源</th>"
                 + cols.map(function (k) { return "<th>" + esc(k) + "</th>"; }).join("")
                 + "<th>签署文件</th>";
             document.getElementById("thead").innerHTML = head;
 
             var rows = d.records.map(function (r) {
+                var source = isImported(r.origin)
+                    ? '<span class="tag imported">存量导入</span>'
+                    : '<span class="tag">在线签署</span>';
                 var cells = "<td>" + fmtTime(r.signedAt) + "</td>"
                     + "<td class=\u0022mono\u0022>" + esc(r.user) + (r.revokedAt ? " <span class=\u0022revoked\u0022>(已撤销)</span>" : "") + "</td>"
                     + "<td>" + esc((r.owner ? r.owner + "/" : "") + r.repo) + "</td>"
-                    + "<td class=\u0022mono\u0022 title=\u0022" + esc(r.version) + "\u0022>" + esc(String(r.version || "").slice(0, 8)) + "</td>";
+                    + "<td class=\u0022mono\u0022 title=\u0022" + esc(r.version) + "\u0022>" + esc(String(r.version || "").slice(0, 8)) + "</td>"
+                    + "<td>" + source + "</td>";
                 cols.forEach(function (k) {
                     cells += "<td>" + esc((r.fields || {})[k]) + "</td>";
                 });
@@ -231,7 +375,7 @@
                     : '<td>-</td>';
                 return "<tr>" + cells + "</tr>";
             });
-            tbody.innerHTML = rows.length ? rows.join("") : "<tr><td colspan=\u00229\u0022 class=\u0022loading\u0022>没有匹配的记录</td></tr>";
+            tbody.innerHTML = rows.length ? rows.join("") : "<tr><td colspan=\u002210\u0022 class=\u0022loading\u0022>没有匹配的记录</td></tr>";
         });
     }
 
@@ -241,6 +385,675 @@
         loadTrend().catch(function () {});
         loadSigners().catch(function () {});
     }
+
+    // ---- import existing users (backfill) ----
+    var LOGIN = /^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$/;
+    var EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    var PREVIEW_CHUNK = 500; // rows per validation request (the server accepts 1000)
+    var COMMIT_CHUNK = 50;   // rows per import request (the server accepts 200)
+    var LIST_LIMIT = 100;    // rows shown in the preview and result tables
+    var RESULT_COLUMN = "导入结果";
+    var STATUS_TEXT = {
+        pending: "待校验", ok: "可导入", exists: "已签约", unknown_user: "GitHub 用户不存在",
+        invalid: "无法导入", dup_file: "文件内重复", error: "失败", created: "已导入", skip: "未提交"
+    };
+    var imp = null;
+
+    function el(id) { return document.getElementById(id); }
+
+    function countBy(list, get) {
+        var out = {};
+        list.forEach(function (x) { var k = get(x); out[k] = (out[k] || 0) + 1; });
+        return out;
+    }
+
+    function chunk(list, size) {
+        var out = [];
+        for (var i = 0; i < list.length; i += size) { out.push(list.slice(i, i + size)); }
+        return out;
+    }
+
+    function ratio(values, test) {
+        var hit = 0;
+        values.forEach(function (v) { if (test(v)) { hit += 1; } });
+        return values.length ? hit / values.length : 0;
+    }
+
+    // UTF-8 first; CSV files saved by Excel on a Chinese Windows are GBK
+    function decodeBuffer(buffer) {
+        try {
+            return { text: new TextDecoder("utf-8", { fatal: true }).decode(buffer), encoding: "UTF-8" };
+        } catch (e) {
+            return { text: new TextDecoder("gbk").decode(buffer), encoding: "GBK" };
+        }
+    }
+
+    function parseRows(text) {
+        var parsed = Papa.parse(String(text).replace(/^\uFEFF/, ""), { skipEmptyLines: "greedy" });
+        return parsed.data.filter(function (r) {
+            return r.some(function (c) { return String(c).trim() !== ""; });
+        });
+    }
+
+    // "2024-05-06", "2024/5/6", "2024.05.06 10:00" or ISO 8601. A date without
+    // a time is UTC midnight, like the days of the trend chart.
+    // Returns an ISO string, or null when the format is not supported.
+    function parseDate(text) {
+        var s = String(text).trim();
+        var m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+        if (m) {
+            var y = +m[1], mo = +m[2], d = +m[3], date;
+            if (m[4] === undefined) {
+                date = new Date(Date.UTC(y, mo - 1, d));
+                if (date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) { return null; }
+            } else {
+                date = new Date(y, mo - 1, d, +m[4], +m[5], m[6] ? +m[6] : 0);
+                if (date.getMonth() !== mo - 1 || date.getDate() !== d || date.getHours() !== +m[4]) { return null; }
+            }
+            return date.toISOString();
+        }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.test(s)) {
+            var iso = new Date(s);
+            return isNaN(iso.getTime()) ? null : iso.toISOString();
+        }
+        return null;
+    }
+
+    function isDateLike(value) { return parseDate(value) !== null; }
+
+    function normHeader(cell) {
+        return String(cell).trim().toLowerCase().replace(/[_\-\s]+/g, " ").replace(/[（(:：].*$/, "").trim();
+    }
+
+    function isUserHeader(h) {
+        var exact = ["user", "username", "github", "login", "account", "用户", "用户名", "账号", "账户"];
+        return exact.indexOf(h) >= 0 || /^github ?(user(name)?|login|account|用户名?|账号|账户)( name)?$/.test(h);
+    }
+
+    function isDateHeader(h) {
+        return /^(cla |signed |signing )?(date|day|time|timestamp|created|created at|signed|signed at|signed on|signed date|signing date|signed time|signing time)( time)?$/.test(h) ||
+            /日期$|时间$/.test(h);
+    }
+
+    function looksLikeHeader(row) {
+        return row.some(function (c) {
+            var h = normHeader(c);
+            return isUserHeader(h) || isDateHeader(h) || /mail$|邮箱|邮件/.test(h);
+        });
+    }
+
+    function normKey(text) {
+        return String(text).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, "");
+    }
+
+    function toKey(text) {
+        return String(text).trim().replace(/[^\w\u4e00-\u9fa5.-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+    }
+
+    // the spellings a custom field is recognised by: its key, its title and
+    // the parts of a bilingual title such as "Full Name（姓名）"
+    function fieldAliases(field) {
+        var out = [field.key];
+        if (field.title) {
+            out = out.concat(String(field.title).split(/[（(）)]/));
+        }
+        return out.map(normKey).filter(Boolean);
+    }
+
+    // the key of an existing custom field that matches the header, or a new
+    // key derived from the header
+    function findFieldKey(header) {
+        var wanted = normKey(header), key = "", i;
+        if (!wanted) { return key; }
+        for (i = 0; i < imp.fields.length && !key; i++) {
+            if (normKey(imp.fields[i].key) === wanted) { key = imp.fields[i].key; }
+        }
+        for (i = 0; i < imp.fields.length && !key; i++) {
+            if (fieldAliases(imp.fields[i]).indexOf(wanted) >= 0) { key = imp.fields[i].key; }
+        }
+        if (!key && ["邮箱", "邮件", "电子邮件", "e mail", "mail"].indexOf(header) >= 0) { key = "email"; }
+        return key || toKey(header);
+    }
+
+    // guess the target of every column: from the header, or without a header
+    // from the kind of values the column holds
+    function autoMap() {
+        var rows = imp.rows, head = imp.header ? rows[0] : [];
+        var data = imp.header ? rows.slice(1) : rows;
+        var width = rows.reduce(function (w, r) { return Math.max(w, r.length); }, 0);
+        var values = [], used = {}, c;
+        for (c = 0; c < width; c++) {
+            values.push(data.map(function (r) { return r[c] !== undefined ? String(r[c]).trim() : ""; }).filter(Boolean));
+        }
+        // without a header the username column is the one that looks most like GitHub logins
+        var userCol = 0, best = -1;
+        if (!imp.header) {
+            values.forEach(function (vals, i) {
+                var r = ratio(vals, function (x) { return LOGIN.test(x); });
+                if (r > best) { best = r; userCol = i; }
+            });
+        }
+        imp.mapping = [];
+        for (c = 0; c < width; c++) {
+            var h = imp.header && head[c] !== undefined ? normHeader(head[c]) : "";
+            var target = "";
+            if (imp.header && h) {
+                if (h !== RESULT_COLUMN) {
+                    if (isUserHeader(h) && !used.user) {
+                        target = "user";
+                    } else if (isDateHeader(h)) {
+                        target = "date";
+                    } else {
+                        target = "field:" + findFieldKey(h);
+                    }
+                }
+            } else if (c === userCol) {
+                target = "user";
+            } else if (values[c].length && ratio(values[c], function (x) { return EMAIL.test(x); }) >= 0.8) {
+                target = "field:" + findFieldKey("email");
+            } else if (values[c].length && ratio(values[c], isDateLike) >= 0.8) {
+                target = "date";
+            }
+            // every target can be used by one column only
+            var key = target.indexOf("field:") === 0 ? target.slice(6) : target;
+            if (target && used[key]) { target = ""; }
+            if (target) { used[key] = true; }
+            imp.mapping.push(target);
+        }
+    }
+
+    function buildRow(cells) {
+        var row = {}, fields = {}, hasFields = false, rawDate = "";
+        imp.mapping.forEach(function (target, c) {
+            var value = cells[c] !== undefined ? String(cells[c]).trim() : "";
+            if (target === "user") {
+                row.user = value.replace(/^@/, "");
+            } else if (target === "date") {
+                rawDate = value;
+            } else if (target.indexOf("field:") === 0 && value) {
+                fields[target.slice(6)] = value;
+                hasFields = true;
+            }
+        });
+        if (hasFields) { row.custom_fields = fields; }
+        return { row: row, rawDate: rawDate };
+    }
+
+    // checks that need no server: username, date and duplicates in the file
+    function checkRow(built, seen, no) {
+        var row = built.row;
+        if (!row.user) { return { status: "invalid", reason: "缺少用户名" }; }
+        if (!LOGIN.test(row.user)) { return { status: "invalid", reason: "不是合法的 GitHub 用户名" }; }
+        if (built.rawDate) {
+            var iso = parseDate(built.rawDate);
+            if (iso === null) { return { status: "invalid", reason: "日期格式无法识别" }; }
+            if (new Date(iso).getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+                return { status: "invalid", reason: "签署日期晚于今天" };
+            }
+            row.created_at = iso;
+        }
+        var key = row.user.toLowerCase();
+        if (seen[key]) { return { status: "dup_file", reason: "与第 " + seen[key] + " 行重复" }; }
+        seen[key] = no;
+        return { status: "pending", reason: "正在校验…" };
+    }
+
+    function rebuildItems() {
+        var offset = imp.header ? 2 : 1, seen = {};
+        imp.items = (imp.header ? imp.rows.slice(1) : imp.rows).map(function (cells, i) {
+            var built = buildRow(cells);
+            return {
+                no: offset + i, cells: cells, row: built.row, rawDate: built.rawDate,
+                check: checkRow(built, seen, offset + i), final: null
+            };
+        });
+        imp.previewDone = false;
+        imp.runId = (imp.runId || 0) + 1;
+    }
+
+    function prepare() {
+        autoMap();
+        rebuildItems();
+    }
+
+    function showMsg(id, kind, text) {
+        el(id).innerHTML = text ? '<div class="note ' + (kind || "") + '">' + esc(text) + "</div>" : "";
+    }
+
+    function openImport() {
+        if (state.unauthorized) { return; }
+        imp = {
+            step: 1, ctx: null, fields: [], repoId: "", rows: [], header: true, mapping: [],
+            items: [], previewDone: false, previewing: false, importing: false,
+            rechecked: false, recheckError: "", sourceName: "", runId: 0
+        };
+        var sel = el("importRepo");
+        sel.innerHTML = "";
+        state.repos.forEach(function (r) {
+            if (!r.repoId) { return; }
+            var o = document.createElement("option");
+            o.value = r.repoId;
+            o.textContent = r.owner + "/" + r.repo;
+            sel.appendChild(o);
+        });
+        // the repository filtered in the table is the default
+        var filtered = el("fRepo").value;
+        if (filtered && state.repos.some(function (r) { return String(r.repoId) === filtered; })) {
+            sel.value = filtered;
+        }
+        el("importPaste").value = "";
+        el("importFile").value = "";
+        el("importHeader").checked = true;
+        showMsg("importStep1Msg", "", "");
+        showStep(1);
+        updateStep1();
+        el("importDialog").hidden = false;
+        loadContext();
+    }
+
+    function closeImport() {
+        if (!imp || imp.importing) { return; }
+        el("importDialog").hidden = true;
+        imp = null;
+    }
+
+    function loadContext() {
+        imp.repoId = el("importRepo").value;
+        imp.ctx = null;
+        var info = el("importRepoInfo"), repoId = imp.repoId;
+        if (!repoId) {
+            info.textContent = "没有可导入的仓库：请先在 CLA Assistant 中为仓库配置 CLA。";
+            updateStep1();
+            return Promise.resolve();
+        }
+        info.textContent = "正在读取仓库信息…";
+        return api("/api/backfill/context", { repoId: repoId }).then(function (d) {
+            if (!imp || imp.repoId !== repoId) { return; } // the repository changed meanwhile
+            imp.ctx = d;
+            var fields = [], seen = {};
+            (d.customFields || []).forEach(function (f) { seen[f.key] = true; fields.push(f); });
+            (d.knownKeys || []).forEach(function (k) {
+                if (!seen[k]) { seen[k] = true; fields.push({ key: k, title: k }); }
+            });
+            imp.fields = fields;
+            info.textContent = d.warning ? d.warning
+                : "当前协议版本 " + String(d.version || "").slice(0, 8) + "　｜　自定义字段：" +
+                    (fields.map(function (f) { return f.key; }).join(", ") || "无");
+            if (imp.rows.length) { prepare(); }
+            updateStep1();
+        }, function (err) {
+            if (!imp || imp.repoId !== repoId) { return; }
+            info.textContent = "读取仓库信息失败：" + err.message;
+            updateStep1();
+        });
+    }
+
+    function setData(text, name) {
+        if (!imp) { return; }
+        if (typeof Papa === "undefined") {
+            showMsg("importStep1Msg", "bad", "CSV 解析库没有加载出来，请刷新页面后重试。");
+            return;
+        }
+        imp.sourceName = name;
+        imp.rows = text.trim() ? parseRows(text) : [];
+        imp.header = imp.rows.length ? looksLikeHeader(imp.rows[0]) : true;
+        el("importHeader").checked = imp.header;
+        showMsg("importStep1Msg", "bad", text.trim() && !imp.rows.length ? "没有解析出任何数据，请检查内容格式。" : "");
+        prepare();
+        updateStep1();
+    }
+
+    function readFile(file) {
+        if (!file || !imp) { return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+            var decoded = decodeBuffer(reader.result);
+            el("importPaste").value = "";
+            setData(decoded.text, file.name + "（" + decoded.encoding + "）");
+        };
+        reader.onerror = function () { showMsg("importStep1Msg", "bad", "无法读取这个文件。"); };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function updateStep1() {
+        if (!imp) { return; }
+        var dataRows = Math.max(imp.header ? imp.rows.length - 1 : imp.rows.length, 0);
+        var unmapped = imp.mapping.filter(function (t) { return !t; }).length;
+        var targets = imp.mapping.filter(Boolean).map(function (t) {
+            return t === "user" ? "GitHub 用户名" : t === "date" ? "签署日期" : t.slice(6);
+        });
+        el("importParseInfo").textContent = imp.rows.length
+            ? "来源：" + imp.sourceName + "；共 " + dataRows + " 行数据，" + imp.mapping.length + " 列；将导入：" +
+                (targets.join("、") || "无") + (unmapped ? "；" + unmapped + " 列未映射（不会导入，可在下一步设置）" : "")
+            : "";
+        el("importNext").disabled = !(imp.ctx && imp.ctx.version && dataRows > 0 && imp.mapping.indexOf("user") >= 0);
+    }
+
+    function showStep(n) {
+        imp.step = n;
+        [1, 2, 3].forEach(function (i) {
+            el("importStep" + i).hidden = i !== n;
+            el("stepTag" + i).className = i === n ? "on" : "";
+        });
+        el("importPrev").hidden = n !== 2;
+        el("importValidate").hidden = n !== 2;
+        el("importNext").hidden = n !== 1;
+        el("importConfirm").hidden = n !== 2;
+        el("importDownloadFailed").hidden = true;
+        el("importRetry").hidden = true;
+        el("importDone").hidden = true;
+        if (n === 3) { renderResult(); }
+    }
+
+    // while an import is running the dialog must not be closed
+    function setBusy(flag) {
+        imp.importing = flag;
+        el("importCancel").disabled = flag;
+        el("importClose").disabled = flag;
+    }
+
+    function option(value, text, target) {
+        return '<option value="' + esc(value) + '"' + (value === target ? " selected" : "") + ">" + esc(text) + "</option>";
+    }
+
+    function mappingSelect(c, target) {
+        var html = '<select data-col="' + c + '">';
+        var known = {};
+        html += option("", "（不导入）", target);
+        html += option("user", "GitHub 用户名", target);
+        html += option("date", "签署日期（可选）", target);
+        html += '<optgroup label="自定义字段">';
+        imp.fields.forEach(function (f) {
+            known[f.key] = true;
+            html += option("field:" + f.key, f.key + (f.title && f.title !== f.key ? "（" + f.title + "）" : ""), target);
+        });
+        if (target.indexOf("field:") === 0 && !known[target.slice(6)]) {
+            html += option(target, target.slice(6) + "（新字段）", target);
+        }
+        html += "</optgroup>" + option("__new", "新建字段…", "") + "</select>";
+        return html;
+    }
+
+    function renderMapping() {
+        var head = imp.header ? imp.rows[0] : [];
+        var data = imp.header ? imp.rows.slice(1) : imp.rows;
+        el("importMap").innerHTML = imp.mapping.map(function (target, c) {
+            var sample = data.slice(0, 3).map(function (r) {
+                return r[c] !== undefined ? String(r[c]).trim() : "";
+            }).filter(Boolean).join("，");
+            var label = imp.header && head[c] !== undefined ? String(head[c]).trim() : "";
+            return "<tr><td>列 " + (c + 1) + "</td><td>" + esc(label || sample) +
+                (label && sample ? '<span class="tag">' + esc(sample) + "</span>" : "") +
+                "</td><td>" + mappingSelect(c, target) + "</td></tr>";
+        }).join("");
+    }
+
+    function renderStep2() {
+        renderMapping();
+        var counts = countBy(imp.items, function (it) { return it.check.status; });
+        el("importSum").innerHTML = "<span>共 " + imp.items.length + " 行</span>" +
+            ["ok", "exists", "unknown_user", "invalid", "dup_file", "error", "pending"].filter(function (s) {
+                return counts[s];
+            }).map(function (s) { return "<span>" + STATUS_TEXT[s] + " " + counts[s] + "</span>"; }).join("");
+        var importable = counts.ok || 0;
+        el("importConfirm").textContent = "确认导入 " + importable + " 条";
+        el("importConfirm").disabled = !imp.previewDone || importable === 0;
+        el("importValidate").disabled = imp.previewing;
+        el("importPreview").innerHTML = imp.items.slice(0, LIST_LIMIT).map(function (it) {
+            var st = it.check.status, renamed = st === "ok" && it.check.login && it.check.login !== it.row.user;
+            return "<tr><td>" + it.no + '</td><td class="mono">' + esc(it.row.user) +
+                (renamed ? ' <span class="tag">记录为 ' + esc(it.check.login) + "</span>" : "") +
+                "</td><td>" + esc(it.rawDate || "（记为导入时间）") + "</td>" +
+                '<td><span class="st st-' + st + '">' + STATUS_TEXT[st] + "</span></td><td>" + esc(it.check.reason) + "</td></tr>";
+        }).join("") || '<tr><td colspan="5" class="loading">没有数据行</td></tr>';
+        el("importPreviewMore").textContent = imp.items.length > LIST_LIMIT
+            ? "仅显示前 " + LIST_LIMIT + " 行，共 " + imp.items.length + " 行；汇总数字包含全部行。" : "";
+    }
+
+    // let the server decide the rows that passed the local checks
+    function runPreview() {
+        var pending = imp.items.filter(function (it) { return it.check.status === "pending"; });
+        var runId = ++imp.runId, repoId = imp.repoId;
+        pending.forEach(function (it) { it.check = { status: "pending", reason: "正在校验…" }; });
+        showMsg("importStep2Msg", "", "");
+        imp.previewing = false;
+        if (!pending.length) {
+            imp.previewDone = true;
+            renderStep2();
+            return Promise.resolve();
+        }
+        imp.previewDone = false;
+        imp.previewing = true;
+        renderStep2();
+        var groups = chunk(pending, PREVIEW_CHUNK), pos = 0;
+        function next() {
+            if (pos >= groups.length) { return Promise.resolve(); }
+            var group = groups[pos++];
+            return api("/api/backfill/preview", {
+                repoId: repoId,
+                rows: group.map(function (it) { return it.row; })
+            }).then(function (d) {
+                if (!imp || imp.runId !== runId) { return; } // a newer validation started
+                (d.results || []).forEach(function (r) {
+                    var it = group[r.index];
+                    if (it) { it.check = { status: r.status, reason: r.reason || "", login: r.login || "" }; }
+                });
+                renderStep2();
+            });
+        }
+        var p = Promise.resolve();
+        groups.forEach(function () { p = p.then(next); });
+        return p.then(function () {
+            if (!imp || imp.runId !== runId) { return; }
+            imp.previewing = false;
+            imp.previewDone = true;
+            renderStep2();
+        }, function (err) {
+            if (!imp || imp.runId !== runId) { return; }
+            imp.previewing = false;
+            showMsg("importStep2Msg", "bad", "校验失败：" + err.message + " 可以点击“重新校验”重试。");
+            renderStep2();
+        });
+    }
+
+    function finalStatus(it) {
+        return it.final ? it.final.status : it.check.status;
+    }
+
+    function renderResult() {
+        var counts = countBy(imp.items, finalStatus);
+        el("importResultSum").innerHTML = ["created", "exists", "unknown_user", "invalid", "dup_file", "error", "skip", "pending"]
+            .filter(function (s) { return counts[s]; })
+            .map(function (s) { return "<span>" + STATUS_TEXT[s] + " " + counts[s] + "</span>"; }).join("");
+        el("importResult").innerHTML = imp.items.slice(0, LIST_LIMIT).map(function (it) {
+            var st = finalStatus(it);
+            var reason = (it.final && it.final.reason) || (!it.final && it.check.reason) || "";
+            var name = (it.final && it.final.login) || it.row.user;
+            return "<tr><td>" + it.no + '</td><td class="mono">' + esc(name) + "</td>" +
+                '<td><span class="st st-' + st + '">' + (st === "pending" && it.final ? "提交中" : STATUS_TEXT[st]) + "</span></td><td>" + esc(reason) + "</td></tr>";
+        }).join("");
+        el("importResultMore").textContent = imp.items.length > LIST_LIMIT
+            ? "仅显示前 " + LIST_LIMIT + " 行，共 " + imp.items.length + " 行。" : "";
+        var msg = "";
+        if (counts.created && imp.rechecked) {
+            msg = '<div class="note">导入完成。已通知系统复查该仓库的开放 PR，未签约的状态会在稍后更新。</div>';
+        } else if (counts.created && imp.recheckError) {
+            msg = '<div class="note warn">记录已导入，但触发 PR 复查失败（' + esc(imp.recheckError) +
+                '）。<button class="btn small ghost" data-act="recheck">重试 PR 复查</button>也可以稍后在首页对该仓库执行 Recheck PRs。</div>';
+        } else if (counts.created) {
+            msg = '<div class="note">导入完成。正在通知系统复查该仓库的开放 PR…</div>';
+        }
+        el("importStep3Msg").innerHTML = msg;
+        var unfinished = imp.items.filter(function (it) { var s = finalStatus(it); return s === "error" || s === "skip"; }).length;
+        var failed = imp.items.filter(function (it) { var s = finalStatus(it); return s !== "created" && s !== "exists"; }).length;
+        el("importRetry").hidden = unfinished === 0 || imp.importing;
+        el("importDownloadFailed").hidden = failed === 0;
+        el("importDone").hidden = imp.importing;
+    }
+
+    function requestRecheck() {
+        return api("/api/backfill/recheck", { repoId: imp.repoId }).then(function () {
+            imp.rechecked = true;
+        }, function (err) {
+            imp.recheckError = err.message;
+        });
+    }
+
+    // import the rows that are importable, in batches; retryOnly repeats the
+    // rows whose previous import failed
+    function runCommit(retryOnly) {
+        var targets = imp.items.filter(function (it) {
+            if (retryOnly) { var s = finalStatus(it); return s === "error" || s === "skip"; }
+            return it.check.status === "ok";
+        });
+        if (!targets.length || imp.importing) { return Promise.resolve(); }
+        setBusy(true);
+        showStep(3);
+        targets.forEach(function (it) { it.final = { status: "pending", reason: "等待提交…" }; });
+        el("importBar").style.width = "0";
+        var groups = chunk(targets, COMMIT_CHUNK), repoId = imp.repoId, pos = 0;
+        function report() {
+            var done = targets.filter(function (it) { return it.final.status !== "pending"; }).length;
+            el("importBar").style.width = Math.round(done * 100 / targets.length) + "%";
+            renderResult();
+        }
+        function next() {
+            if (pos >= groups.length) { return Promise.resolve(); }
+            var group = groups[pos++];
+            return api("/api/backfill/commit", {
+                repoId: repoId,
+                rows: group.map(function (it) { return it.row; })
+            }).then(function (d) {
+                (d.results || []).forEach(function (r) {
+                    var it = group[r.index];
+                    if (it) { it.final = { status: r.status, reason: r.reason || "", login: r.user || "" }; }
+                });
+            }, function (err) {
+                group.forEach(function (it) { it.final = { status: "skip", reason: "未提交：" + err.message }; });
+            }).then(report);
+        }
+        var p = Promise.resolve();
+        groups.forEach(function () { p = p.then(next); });
+        return p.then(function () {
+            // one validation of the open pull requests of the repository after the import
+            if (imp.items.some(function (it) { return finalStatus(it) === "created"; }) && !imp.rechecked) {
+                return requestRecheck();
+            }
+        }).then(function () {
+            setBusy(false);
+            renderResult();
+        });
+    }
+
+    function csvCell(value) {
+        var s = String(value == null ? "" : value);
+        return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }
+
+    function saveText(text, name) {
+        var url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    }
+
+    // the rows that were not imported, with the reason in a last column
+    function downloadFailed() {
+        var bad = imp.items.filter(function (it) { var s = finalStatus(it); return s !== "created" && s !== "exists"; });
+        if (!bad.length) { return; }
+        var width = imp.mapping.length, lines = [];
+        var head = imp.header ? imp.rows[0].slice() : [];
+        while (head.length < width) { head.push("列" + (head.length + 1)); }
+        if (imp.header) { lines.push(head.concat(RESULT_COLUMN).map(csvCell).join(",")); }
+        bad.forEach(function (it) {
+            var cells = it.cells.slice(), st = finalStatus(it);
+            while (cells.length < width) { cells.push(""); }
+            var reason = (it.final && it.final.reason) || (!it.final && it.check.reason) || "";
+            lines.push(cells.concat(STATUS_TEXT[st] + (reason ? "：" + reason : "")).map(csvCell).join(","));
+        });
+        saveText("\uFEFF" + lines.join("\r\n"), "import-failed.csv");
+    }
+
+    el("importBtn").addEventListener("click", openImport);
+    el("importClose").addEventListener("click", closeImport);
+    el("importCancel").addEventListener("click", closeImport);
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closeImport(); } });
+    el("importRepo").addEventListener("change", loadContext);
+    el("importBrowse").addEventListener("click", function (e) { e.preventDefault(); el("importFile").click(); });
+    el("importFile").addEventListener("change", function () { readFile(this.files[0]); this.value = ""; });
+    ["dragover", "dragenter"].forEach(function (name) {
+        el("importDrop").addEventListener(name, function (e) {
+            e.preventDefault();
+            el("importDrop").classList.add("over");
+        });
+    });
+    ["dragleave", "drop"].forEach(function (name) {
+        el("importDrop").addEventListener(name, function (e) {
+            e.preventDefault();
+            el("importDrop").classList.remove("over");
+        });
+    });
+    el("importDrop").addEventListener("drop", function (e) {
+        var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) { readFile(file); }
+    });
+    var pasteTimer = null;
+    el("importPaste").addEventListener("input", function () {
+        var text = this.value;
+        clearTimeout(pasteTimer);
+        pasteTimer = setTimeout(function () { el("importFile").value = ""; setData(text, "粘贴的内容"); }, 300);
+    });
+    el("importHeader").addEventListener("change", function () {
+        imp.header = this.checked;
+        prepare();
+        updateStep1();
+    });
+    el("importNext").addEventListener("click", function () {
+        if (el("importNext").disabled) { return; }
+        showStep(2);
+        renderStep2();
+        runPreview();
+    });
+    el("importPrev").addEventListener("click", function () { showStep(1); updateStep1(); });
+    el("importValidate").addEventListener("click", function () { runPreview(); });
+    el("importMap").addEventListener("change", function (e) {
+        var sel = e.target;
+        if (!sel || sel.tagName !== "SELECT") { return; }
+        var c = parseInt(sel.getAttribute("data-col"), 10), target = sel.value;
+        if (target === "__new") {
+            var key = prompt("新字段的标识（英文或数字，例如 company）：");
+            target = key && toKey(key) ? "field:" + toKey(key) : "";
+        }
+        imp.mapping.forEach(function (t, i) { if (i !== c && t === target && target) { imp.mapping[i] = ""; } });
+        imp.mapping[c] = target;
+        rebuildItems();
+        renderStep2();
+        runPreview();
+    });
+    el("importConfirm").addEventListener("click", function () {
+        if (el("importConfirm").disabled || imp.importing) { return; }
+        var n = imp.items.filter(function (it) { return it.check.status === "ok"; }).length;
+        var repo = el("importRepo").options[el("importRepo").selectedIndex].text;
+        if (window.confirm("将向 " + repo + " 导入 " + n + " 条存量签约记录。\n这些记录不生成 PDF、不发送邮件。\n\n确定导入吗？")) {
+            imp.rechecked = false;
+            imp.recheckError = "";
+            runCommit(false);
+        }
+    });
+    el("importRetry").addEventListener("click", function () { runCommit(true); });
+    el("importDownloadFailed").addEventListener("click", downloadFailed);
+    el("importDone").addEventListener("click", function () { closeImport(); refresh(); });
+    el("importStep3Msg").addEventListener("click", function (e) {
+        if (e.target.getAttribute && e.target.getAttribute("data-act") === "recheck") {
+            imp.recheckError = "";
+            requestRecheck().then(renderResult);
+        }
+    });
+    // ---- end of the import ----
 
     document.querySelectorAll(".range-btns button").forEach(function (b) {
         b.addEventListener("click", function () {
@@ -253,7 +1066,7 @@
 
     document.getElementById("fSearch").addEventListener("click", function () { state.page = 1; loadSigners().catch(function () {}); });
     document.getElementById("fReset").addEventListener("click", function () {
-        ["fRepo", "fVersion"].forEach(function (id) { document.getElementById(id).value = ""; });
+        ["fRepo", "fVersion", "fSource"].forEach(function (id) { document.getElementById(id).value = ""; });
         ["fUser", "fFrom", "fTo"].forEach(function (id) { document.getElementById(id).value = ""; });
         state.page = 1;
         loadSigners().catch(function () {});

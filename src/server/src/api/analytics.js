@@ -101,6 +101,12 @@ class AnalyticsApi {
         if (req.args.version) {
             query.gist_version = String(req.args.version)
         }
+        if (req.args.source === "imported") {
+            // signatures created by importing existing users
+            query.origin = /^upload/
+        } else if (req.args.source === "online") {
+            query.origin = { $not: /^upload/ }
+        }
         if (req.args.user) {
             query.user = { $regex: escapeRegex(req.args.user), $options: "i" }
         }
@@ -148,6 +154,7 @@ class AnalyticsApi {
                 version: r.gist_version,
                 signedAt: r.created_at,
                 revokedAt: r.revoked_at || null,
+                origin: r.origin || "",
                 hasPdf: pdfIds.has(String(r._id)),
                 fields: parseCustomFields(r.custom_fields)
             }))
