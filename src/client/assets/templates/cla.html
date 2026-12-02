@@ -31,6 +31,9 @@ SPDX-License-Identifier: Apache-2.0
 .cla-document th, .cla-document td { border: 1px solid #b9c6d0; padding: 6px 12px; }
 .cla-document th { background: #eef3f7; }
 .cla-document blockquote { border-left: 3px solid #9db8cc; margin: 10px 0; padding: 4px 14px; color: #555; background: #f7fafc; }
+.cla-sign-notice { margin: 20px 0 16px; }
+.cla-sign-notice p { margin: 0; font-size: 13px; line-height: 1.7; color: #66727e; }
+.cla-sign-notice p + p { margin-top: 2px; }
 </style>
 <div class="cla-document" ng-bind-html="cla"></div>
             </div>
@@ -49,6 +52,10 @@ SPDX-License-Identifier: Apache-2.0
                     value="customValues">
                 </customfield>
             </form>
+            <div class="cla-sign-notice" ng-hide="signed">
+                <p>Online signing is available for individual contributors only. To sign a corporate CLA, please send an email to <a class="highlighted-link" href="mailto:cla@ivorysql.org">cla@ivorysql.org</a>.</p>
+                <p>在线签署仅支持个人签约。企业签约请发送邮件到 <a class="highlighted-link" href="mailto:cla@ivorysql.org">cla@ivorysql.org</a>。</p>
+            </div>
             <p class="row" ng-hide="signed">
                 <button class="btn btn-info btn-lg" ng-show="hasCustomFields && !signed && linkedItem && claText && user.value" ng-disabled="(hasCustomFields && !isValid()) || (linkedItem.privacyPolicy && !privacyPolicyAccepted)"
                     ng-click="agree()">I agree</button>
