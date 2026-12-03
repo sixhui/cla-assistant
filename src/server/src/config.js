@@ -65,7 +65,8 @@ module.exports = {
 
         security: {
             sessionSecret: process.env.SESSION_SECRET || 'cla-assistant',
-            cookieMaxAge: 60 * 60 * 1000
+            // milliseconds; a signed-in admin should not be logged out every hour
+            cookieMaxAge: parseInt(process.env.SESSION_MAX_AGE, 10) || 7 * 24 * 60 * 60 * 1000
         },
 
         smtp: {
