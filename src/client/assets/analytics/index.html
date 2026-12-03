@@ -443,7 +443,11 @@
                     : (r.signedDocument ? pdfLink(r.signedDocument, "原签署文件") : "-");
                 var cells = "<td>" + fmtTime(r.signedAt) + "</td>"
                     + "<td class=\u0022mono\u0022>" + esc(r.user) + (r.revokedAt ? " <span class=\u0022revoked\u0022>(已撤销)</span>" : "") + "</td>"
-                    + "<td>" + esc((r.owner ? r.owner + "/" : "") + r.repo) + "</td>"
+                    // a record of a shared CLA has no repository of its own; an
+                    // organisation record carries the owner only
+                    + "<td>" + (r.repo ? esc((r.owner ? r.owner + "/" : "") + r.repo)
+                        : (r.owner ? esc(r.owner) + "（组织）"
+                            : '<span class="tag" title="该记录对所有共用此协议的仓库生效">共用协议</span>')) + "</td>"
                     + "<td class=\u0022mono\u0022 title=\u0022" + esc(r.version) + "\u0022>" + esc(String(r.version || "").slice(0, 8)) + "</td>"
                     + "<td>" + sourceTag(r.origin) + "</td>";
                 cols.forEach(function (k) {
