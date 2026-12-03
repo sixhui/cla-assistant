@@ -243,12 +243,13 @@ app.get('/api/cla/getSignaturePdf', async (req, res) => {
         }
         const CLA = require('mongoose').model('CLA')
         const selection = { _id: req.args.signatureId }
-        if (req.args.repoId) {
+        // the repository or organisation scope narrows the query when the
+        // record carries one; records of a shared CLA have no repository of
+        // their own, and for them the admin allowlist above is the scope
+        if (req.args.repoId && String(req.args.repoId) !== 'undefined') {
             selection.repoId = String(req.args.repoId)
-        } else if (req.args.orgId) {
+        } else if (req.args.orgId && String(req.args.orgId) !== 'undefined') {
             selection.ownerId = String(req.args.orgId)
-        } else {
-            return res.status(403).send('No authorized scope')
         }
         const cla = await CLA.findOne(selection)
         if (!cla || !cla.pdf) {
